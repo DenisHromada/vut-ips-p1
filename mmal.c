@@ -122,6 +122,10 @@ Arena *arena_alloc(size_t req_size)
 static
 void arena_append(Arena *a)
 {
+	if (first_arena == NULL) {
+		first_arena = a;
+	}
+
 	Arena *last_arena = first_arena;
 	while (last_arena->next != NULL) {
 		last_arena = last_arena->next;
@@ -230,7 +234,9 @@ static
 bool hdr_can_merge(Header *left, Header *right)
 {
 	/* merge preconditions */
-	if ((left->next != right) || (left == right)) {
+	assert(left->next == right);
+	//assert(left == right);
+	if (left == right) {
 		return false;
 	}
 
@@ -292,7 +298,7 @@ Header *best_fit(size_t size)
 			best_header = cur_header;
 		}
 		cur_header = cur_header->next;
-	} while (cur_header->next != first_header);
+	} while (cur_header != first_header);
 
     return best_header;
 }
@@ -338,28 +344,14 @@ void *mmalloc(size_t size)
 
 		/* create cyclic linked list */
 		desired_block->next = desired_block;
-		/* should there be two headers? */
-		if (hdr_should_split(desired_block, size)){
-			Header *header_b = hdr_split(desired_block, size);
-		}
-		/* mark block as allocated and return it */
-		desired_block->asize = size;
-
 	} else {
 		desired_block = best_fit(size);
-		if (desired_block != NULL) {
-			/* is found block too large? */
-			if (hdr_should_split(desired_block, size)) {
-				Header *header_b = hdr_split(desired_block, size);
-			}
-
-			desired_block->asize = size;
-
-		} else {
+		if (desired_block == NULL) {
 			/* no large enough block found, new arena necessary */
 			Arena *new_arena = arena_alloc(size);
 			arena_append(new_arena); // not sure where we use this linked list
-			Header *desired_block = (Header *)(new_arena + 1);
+			desired_block = (Header *)(new_arena + 1);
+
 			hdr_ctor(desired_block, new_arena->size - sizeof(Header));
 
 			/* connect new block to existing linked list */
@@ -367,12 +359,16 @@ void *mmalloc(size_t size)
 			Header *cur_last_header = hdr_get_prev(cur_first_header);
 			cur_last_header->next = desired_block;
 			desired_block->next = cur_first_header;
-
-			if (hdr_should_split(desired_block, size)) {
-				Header *last_block = hdr_split(desired_block, size);
-			}
 		}
 	}
+
+	/* large enough block found, can it be split? */
+	if (hdr_should_split(desired_block, size)) {
+		Header *header_b = hdr_split(desired_block, size);
+	}
+
+	/* mark block as allocated and return it */
+	desired_block->asize = size;
     return desired_block + 1; /* after header */
 }
 
@@ -383,8 +379,16 @@ void *mmalloc(size_t size)
  */
 void mfree(void *ptr)
 {
-    (void)ptr;
-    // FIXME
+	if (ptr == NULL) {return;}
+	Header *free_block = ((Header *)ptr)-1;
+	free_block->asize = 0;
+	if (hdr_can_merge(free_block, free_block->next)) {
+		hdr_merge(free_block, free_block->next);
+	}
+	Header *prev_block = hdr_get_prev(free_block);
+	if (hdr_can_merge(prev_block, free_block)) {
+		hdr_merge(prev_block, free_block);
+	}
 }
 
 /**
