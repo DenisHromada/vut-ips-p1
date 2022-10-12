@@ -1,3 +1,4 @@
+// xkiszk00
 /**
  * Implementace My MALloc
  * Demonstracni priklad pro 1. ukol IPS/2022
@@ -32,7 +33,7 @@ struct header {
     size_t size;
 
     /**
-     * Size of block in bytes allocated for program. asize=0 means the block 
+     * Size of block in bytes allocated for program. asize=0 means the block
      * is not used by a program.
      */
     size_t asize;
@@ -65,6 +66,9 @@ struct arena {
 
 #endif // NDEBUG
 
+#define MIN_BLOCK_SIZE sizeof(Header)
+#define ADR_BEHIND(x) ((char*)(x+1))
+
 Arena *first_arena = NULL;
 
 /**
@@ -73,9 +77,9 @@ Arena *first_arena = NULL;
 static
 size_t allign_page(size_t size)
 {
-    // FIXME
-    (void)size;
-    return size;
+    return ((size % PAGE_SIZE) ?
+			((size / PAGE_SIZE) + 1) * PAGE_SIZE:
+			size);
 }
 
 /**
@@ -95,9 +99,20 @@ size_t allign_page(size_t size)
 static
 Arena *arena_alloc(size_t req_size)
 {
-    // FIXME
-    (void)req_size;
-    return NULL;
+	assert(req_size > sizeof(Arena) + sizeof(Header));
+/* Arena has at least space for itself, 1 header + the requested space */
+	size_t a_size = allign_page(sizeof(Arena) + sizeof(Header) + req_size);
+	Arena *a1 = mmap(
+						NULL,
+						a_size,
+						PROT_READ | PROT_WRITE | PROT_EXEC | PROT_NONE,
+						MAP_PRIVATE | MAP_ANONYMOUS,
+						-1,
+						0
+						);
+	a1->size = a_size - sizeof(Arena);
+	a1->next = NULL;
+    return a1;
 }
 
 /**
@@ -107,8 +122,11 @@ Arena *arena_alloc(size_t req_size)
 static
 void arena_append(Arena *a)
 {
-    // FIXME
-    (void)a;
+	Arena *last_arena = first_arena;
+	while (last_arena->next != NULL) {
+		last_arena = last_arena->next;
+	}
+	last_arena->next = a;
 }
 
 /**
@@ -127,9 +145,9 @@ void arena_append(Arena *a)
 static
 void hdr_ctor(Header *hdr, size_t size)
 {
-    // FIXME
-    (void)hdr;
-    (void)size;
+	hdr->next = NULL;
+	hdr->size = size;
+	hdr->asize = 0;
 }
 
 /**
@@ -143,11 +161,20 @@ void hdr_ctor(Header *hdr, size_t size)
 static
 bool hdr_should_split(Header *hdr, size_t size)
 {
-    // FIXME
-    (void)hdr;
-    (void)size;
-    assert(size > 0);
-    return false;
+
+	size_t unused;
+	if (hdr->asize > sizeof(size_t)) {
+		/* we dont have to consider this case, but we can */
+		unused = hdr->size - hdr->asize;
+	} else {
+		/* if no allocation is given, leave min req space */
+		/* sizeof(size_t) or sizeof(Header)? */
+		//unused = hdr->size - sizeof(size_t);
+		unused = hdr->size - sizeof(Header);
+	}
+	size_t required = sizeof(Header) + size;
+
+    return (unused >= required);
 }
 
 /**
@@ -176,10 +203,19 @@ bool hdr_should_split(Header *hdr, size_t size)
 static
 Header *hdr_split(Header *hdr, size_t req_size)
 {
-    // FIXME
-    (void)hdr;
-    (void)req_size;
-    return NULL;
+	/* split condition has to be fulfilled */
+	assert(hdr->size >= req_size + 2*sizeof(Header));
+
+	/* address behind existing header (char*)(hdr + 1)  */
+	Header *new_hdr = (Header*) ((char*)(hdr + 1)) + req_size;
+	new_hdr->asize = 0;
+	new_hdr->size = hdr->size - sizeof(Header) - req_size;
+
+	/* add new hdr to linked list */
+	new_hdr->next = hdr->next;
+	hdr->next = new_hdr;
+
+    return new_hdr;
 }
 
 /**
@@ -193,9 +229,19 @@ Header *hdr_split(Header *hdr, size_t req_size)
 static
 bool hdr_can_merge(Header *left, Header *right)
 {
-    // FIXME
-    (void)left;
-    (void)right;
+	/* merge preconditions */
+	if ((left->next != right) || (left == right)) {
+		return false;
+	}
+
+	/* if both are free */
+	if (!(left->asize || right->asize)) {
+		/* if they are adjacent in memory */
+		char *left_hdr_end = ((char*)(left + 1)) + left->size;
+		if (left_hdr_end == (char*)right) {
+			return true;
+		}
+	}
     return false;
 }
 
@@ -209,9 +255,13 @@ bool hdr_can_merge(Header *left, Header *right)
 static
 void hdr_merge(Header *left, Header *right)
 {
-    (void)left;
-    (void)right;
-    // FIXME
+	assert(left->next == right);
+	assert(left != right);
+
+	assert(right->asize == 0);
+
+	left->next = right->next;
+	left->size = left->size + sizeof(Header) + right->size;
 }
 
 /**
@@ -223,13 +273,32 @@ void hdr_merge(Header *left, Header *right)
 static
 Header *best_fit(size_t size)
 {
-    // FIXME
-    (void)size;
-    return NULL;
+	if (first_arena == NULL) {
+		return NULL;
+	}
+
+	Header *first_header = (Header*)(first_arena + 1);
+
+	Header *best_header = NULL;
+
+	Header *cur_header = first_header;
+	/* search entire cyclic linked list */
+	/* do...while in case there is only one header */
+	do {
+		/* find empty, large enough headers */
+		/* that are either first found, or have smaller size than best found */
+		if ((cur_header->asize == 0) && (cur_header->size > size) &&
+				((best_header == NULL) || (cur_header->size < best_header->size))) {
+			best_header = cur_header;
+		}
+		cur_header = cur_header->next;
+	} while (cur_header->next != first_header);
+
+    return best_header;
 }
 
 /**
- * Search the header which is the predecessor to the hdr. Note that if 
+ * Search the header which is the predecessor to the hdr. Note that if
  * @param hdr       successor of the search header
  * @return pointer to predecessor, hdr if there is just one header.
  * @pre first_arena != NULL
@@ -238,9 +307,16 @@ Header *best_fit(size_t size)
 static
 Header *hdr_get_prev(Header *hdr)
 {
-    // FIXME
-    (void)hdr;
-    return NULL;
+	/* its faster to start from first header, than to cycle the whole list */
+	Header *first_header = (Header*)(first_arena + 1);
+	Header *cur_header = first_header;
+	/* search cyclic linked list */
+	while (cur_header->next != hdr) {
+		/* inf loop if the hdr is not in the linked list */
+		cur_header = cur_header->next;
+	}
+	return cur_header;
+
 }
 
 /**
@@ -250,9 +326,54 @@ Header *hdr_get_prev(Header *hdr)
  */
 void *mmalloc(size_t size)
 {
-    // FIXME
-    (void)size;
-    return NULL;
+	if (size == 0) {return NULL;}
+
+	Header *desired_block;
+	if (first_arena == NULL) {
+		/* allocate arena and insert a header */
+		first_arena = arena_alloc(size);
+		desired_block = (Header *)(first_arena + 1);
+
+		hdr_ctor(desired_block, first_arena->size - sizeof(Header));
+
+		/* create cyclic linked list */
+		desired_block->next = desired_block;
+		/* should there be two headers? */
+		if (hdr_should_split(desired_block, size)){
+			Header *header_b = hdr_split(desired_block, size);
+		}
+		/* mark block as allocated and return it */
+		desired_block->asize = size;
+
+	} else {
+		desired_block = best_fit(size);
+		if (desired_block != NULL) {
+			/* is found block too large? */
+			if (hdr_should_split(desired_block, size)) {
+				Header *header_b = hdr_split(desired_block, size);
+			}
+
+			desired_block->asize = size;
+
+		} else {
+			/* no large enough block found, new arena necessary */
+			Arena *new_arena = arena_alloc(size);
+			arena_append(new_arena); // not sure where we use this linked list
+			Header *desired_block = (Header *)(new_arena + 1);
+			hdr_ctor(desired_block, new_arena->size - sizeof(Header));
+
+			/* connect new block to existing linked list */
+			Header *cur_first_header = (Header *)(first_arena + 1);
+			Header *cur_last_header = hdr_get_prev(cur_first_header);
+			cur_last_header->next = desired_block;
+			desired_block->next = cur_first_header;
+
+			if (hdr_should_split(desired_block, size)) {
+				Header *last_block = hdr_split(desired_block, size);
+			}
+		}
+	}
+    return desired_block + 1; /* after header */
 }
 
 /**
