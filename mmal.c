@@ -124,6 +124,7 @@ void arena_append(Arena *a)
 {
 	if (first_arena == NULL) {
 		first_arena = a;
+		return;
 	}
 
 	Arena *last_arena = first_arena;
@@ -334,27 +335,22 @@ void *mmalloc(size_t size)
 {
 	if (size == 0) {return NULL;}
 
-	Header *desired_block;
-	if (first_arena == NULL) {
-		/* allocate arena and insert a header */
-		first_arena = arena_alloc(size);
-		desired_block = (Header *)(first_arena + 1);
+	Header *desired_block = best_fit(size);
+	if (desired_block == NULL) {
+		/* no large enough block found, new arena necessary */
+		Arena *new_arena = arena_alloc(size);
+		arena_append(new_arena); // not sure where we use this linked list
+		desired_block = (Header *)(new_arena + 1);
 
-		hdr_ctor(desired_block, first_arena->size - sizeof(Header));
+		hdr_ctor(desired_block, new_arena->size - sizeof(Header));
 
-		/* create cyclic linked list */
-		desired_block->next = desired_block;
-	} else {
-		desired_block = best_fit(size);
-		if (desired_block == NULL) {
-			/* no large enough block found, new arena necessary */
-			Arena *new_arena = arena_alloc(size);
-			arena_append(new_arena); // not sure where we use this linked list
-			desired_block = (Header *)(new_arena + 1);
-
-			hdr_ctor(desired_block, new_arena->size - sizeof(Header));
-
-			/* connect new block to existing linked list */
+		/* create or append new block to linked list */
+		if (first_arena->next == NULL) {
+			/* if this is the first arena created */
+			/* create cyclic a linked list */
+			desired_block->next = desired_block;
+		} else {
+			/* any next arena created */
 			Header *cur_first_header = (Header *)(first_arena + 1);
 			Header *cur_last_header = hdr_get_prev(cur_first_header);
 			cur_last_header->next = desired_block;
