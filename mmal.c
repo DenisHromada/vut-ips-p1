@@ -99,7 +99,6 @@ size_t allign_page(size_t size)
 static
 Arena *arena_alloc(size_t req_size)
 {
-	assert(req_size > sizeof(Arena) + sizeof(Header));
 /* Arena has at least space for itself, 1 header + the requested space */
 	size_t a_size = allign_page(sizeof(Arena) + sizeof(Header) + req_size);
 	Arena *a1 = mmap(
@@ -166,20 +165,8 @@ void hdr_ctor(Header *hdr, size_t size)
 static
 bool hdr_should_split(Header *hdr, size_t size)
 {
-
-	size_t unused;
-	if (hdr->asize > sizeof(size_t)) {
-		/* we dont have to consider this case, but we can */
-		unused = hdr->size - hdr->asize;
-	} else {
-		/* if no allocation is given, leave min req space */
-		/* sizeof(size_t) or sizeof(Header)? */
-		//unused = hdr->size - sizeof(size_t);
-		unused = hdr->size - sizeof(Header);
-	}
-	size_t required = sizeof(Header) + size;
-
-    return (unused >= required);
+	/* split if block is larger than req size + sizeof(Header) + MIN_BLOCK_SIZE */
+	return (hdr->size >= (size + sizeof(Header) + MIN_BLOCK_SIZE));
 }
 
 /**
@@ -209,10 +196,11 @@ static
 Header *hdr_split(Header *hdr, size_t req_size)
 {
 	/* split condition has to be fulfilled */
-	assert(hdr->size >= req_size + 2*sizeof(Header));
+	assert(hdr->size >= (req_size + sizeof(Header) + MIN_BLOCK_SIZE));
 
-	/* address behind existing header (char*)(hdr + 1)  */
-	Header *new_hdr = (Header*) ((char*)(hdr + 1)) + req_size;
+	/* address after existing header (char*)(hdr + 1)  */
+	Header *new_hdr = (Header*) (((char*)(hdr + 1)) + req_size);
+
 	new_hdr->asize = 0;
 	new_hdr->size = hdr->size - sizeof(Header) - req_size;
 
