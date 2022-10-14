@@ -66,8 +66,8 @@ struct arena {
 
 #endif // NDEBUG
 
-#define MIN_BLOCK_SIZE sizeof(Header)
-#define ADR_BEHIND(x) ((char*)(x+1))
+#define MIN_BLOCK_SIZE ( sizeof(Header) )
+#define ENDOF_SIZE(x) ( ((char*)(x+1)) + x->size )
 
 Arena *first_arena = NULL;
 
@@ -198,11 +198,14 @@ Header *hdr_split(Header *hdr, size_t req_size)
 	/* split condition has to be fulfilled */
 	assert(hdr->size >= (req_size + sizeof(Header) + MIN_BLOCK_SIZE));
 
-	/* address after existing header (char*)(hdr + 1)  */
-	Header *new_hdr = (Header*) (((char*)(hdr + 1)) + req_size);
+	/* size remaining for new block  */
+	size_t new_blk_size = hdr->size - sizeof(Header) - req_size;
+	hdr->size = req_size;
 
+	/* init new block */
+	Header *new_hdr = (Header*) (ENDOF_SIZE(hdr));
 	new_hdr->asize = 0;
-	new_hdr->size = hdr->size - sizeof(Header) - req_size;
+	new_hdr->size = new_blk_size;
 
 	/* add new hdr to linked list */
 	new_hdr->next = hdr->next;
@@ -224,16 +227,15 @@ bool hdr_can_merge(Header *left, Header *right)
 {
 	/* merge preconditions */
 	assert(left->next == right);
-	//assert(left == right);
+	//assert(left != right);
 	if (left == right) {
 		return false;
 	}
 
 	/* if both are free */
-	if (!(left->asize || right->asize)) {
+	if (left->asize == 0 && right->asize == 0) {
 		/* if they are adjacent in memory */
-		char *left_hdr_end = ((char*)(left + 1)) + left->size;
-		if (left_hdr_end == (char*)right) {
+		if (ENDOF_SIZE(left) == (char*)right) {
 			return true;
 		}
 	}
@@ -339,6 +341,7 @@ void *mmalloc(size_t size)
 			desired_block->next = desired_block;
 		} else {
 			/* any next arena created */
+
 			Header *cur_first_header = (Header *)(first_arena + 1);
 			Header *cur_last_header = hdr_get_prev(cur_first_header);
 			cur_last_header->next = desired_block;
@@ -385,8 +388,27 @@ void mfree(void *ptr)
  */
 void *mrealloc(void *ptr, size_t size)
 {
-    // FIXME
-    (void)ptr;
-    (void)size;
-    return NULL;
+	Header *old_hdr = (Header*)ptr;
+	void *ret_ptr;
+	/* should I check if the header is actually there? libc does.. */
+
+	if (ptr == NULL) {
+		return mmalloc(size);
+	} else if (size == 0) {
+		mfree(ptr);
+		return NULL;
+	}
+	if (size < old_hdr->size) {
+		/* new size fits in old block */
+		old_hdr->asize = size;
+		/* TODO check if block can now split and merge right */
+		return ptr;
+	}
+
+	/* so we need a new block */
+	void *new_ptr = mmalloc(size);
+	memcpy(new_ptr, ptr, old_hdr->size);
+	/* data moved, get rid of old block */
+	mfree(ptr);
+	return new_ptr;
 }
