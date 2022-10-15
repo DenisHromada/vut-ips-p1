@@ -401,7 +401,14 @@ void *mrealloc(void *ptr, size_t size)
 	if (size < old_hdr->size) {
 		/* new size fits in old block */
 		old_hdr->asize = size;
-		/* TODO check if block can now split and merge right */
+
+		/* check if modified block can be split and merge right */
+		if (hdr_should_split(old_hdr, size)) {
+			Header *new_blk = hdr_split(old_hdr, size);
+			if (hdr_can_merge(new_blk, new_blk->next)) {
+				hdr_merge(new_blk, new_blk->next);
+			}
+		}
 		return ptr;
 	}
 
