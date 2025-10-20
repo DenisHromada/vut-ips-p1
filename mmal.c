@@ -5,6 +5,7 @@
  * Ales Smrcka
  */
 
+#include <thread.h>
 #include "mmal.h"
 #include <sys/mman.h> // mmap
 #include <stdbool.h> // bool
